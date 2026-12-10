@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Night Watch — Byte City Bank Rule Engine</title>
+  <style>
+    :root { --bg:#0b1020; --card:#131a2e; --border:#253052; --text:#e5e7eb; --muted:#94a3b8; --green:#22c55e; --amber:#f59e0b; --red:#ef4444; --blue:#38bdf8; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 24px; }
+    .wrap { max-width: 980px; margin: 0 auto; display: grid; gap: 18px; }
+    .header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    h1 { margin: 0; font-size: 22px; letter-spacing: .3px; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; padding: 9px 14px; font-weight: 600; cursor: pointer; font-size: 13px; }
+    button:hover { opacity: .9; }
+    button.sec { background: #1e293b; border: 1px solid var(--border); }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; display: inline-block; }
+    .ok { background: rgba(34,197,94,.15); color: var(--green); }
+    .hold { background: rgba(245,158,11,.15); color: var(--amber); }
+    .dec { background: rgba(239,68,68,.15); color: var(--red); }
+    .ack { background: rgba(56,189,248,.15); color: var(--blue); }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    textarea { width: 100%; min-height: 150px; background: #090d1a; color: #cbd5e1; border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-family: ui-monospace, monospace; font-size: 12px; }
+    pre { background: #090d1a; border: 1px solid var(--border); border-radius: 8px; padding: 12px; overflow: auto; font-size: 12px; color: #93c5fd; margin: 10px 0 0; }
+    label { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div>
+        <h1>Night Watch — Fraud Rule Engine</h1>
+        <div class="sub">Byte City Bank Real-Time Decision API (<code>GET /health</code> · <code>POST /decide</code>)</div>
+      </div>
+      <div class="row">
+        <span id="healthBadge" class="badge ack">Checking /health...</span>
+        <button class="sec" onclick="checkHealth()">Refresh Health</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content: space-between;">
+        <div>
+          <strong>Night 0 Live Replay (Out-of-Order Wave [4, 3])</strong>
+          <div class="sub">Sends all 7 events including English rules, OOO wave, and mid-night RULES_UPDATE.</div>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="freshSession" checked /> New Session ID</label>
+          <button id="runBtn" onclick="runNight0()">▶ Run Night 0 Replay</button>
+        </div>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Seq</th><th>Event</th><th>HTTP</th><th>Decision</th><th>Details / Facts</th></tr>
+        </thead>
+        <tbody id="logBody">
+          <tr><td colspan="5" style="color:var(--muted)">Click "Run Night 0 Replay" to test live API...</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <strong>Custom Event Tester (<code>POST /decide</code>)</strong>
+      <div class="sub" style="margin-bottom:10px;">Paste any Night Watch event JSON and inspect the raw response.</div>
+      <textarea id="customJson">{
+  "session_id": "S-014",
+  "seq": 7,
+  "type": "SESSION_END",
+  "ts": "2026-12-10T23:30:00+06:00",
+  "received_at": "2026-12-10T23:30:00+06:00"
+}</textarea>
+      <div class="row" style="margin-top:10px;">
+        <button onclick="sendCustom()">Send to POST /decide</button>
+        <span id="customStatus" class="sub"></span>
+      </div>
+      <pre id="customOut">// Response will appear here</pre>
+    </div>
+  </div>
+
+  <script>
+    const CUSTOMER = { id:"C-113", segment:"SALARIED", age_band:"26-35", avg_monthly_out:30000, home_geo:"Rajshahi", account_age_days:1460, last_active_days:1 };
+
+    function buildNight0Events(sid) {
+      return {
+        1: { session_id:sid, seq:1, type:"SESSION_START", ts:"2026-12-10T22:30:00+06:00", received_at:"2026-12-10T22:30:00+06:00", config:{ night_start:"2026-12-10T22:30:00+06:00", night_end:"2026-12-11T04:00:00+06:00", hold_capacity_per_hour:5, gap_timeout_ms:1500, accounts:[{ account_id:"A-113", customer_id:"C-113", balance:80000 }], rules:{ version:"R-1", default:{ decision:"APPROVE", reason:"NONE" }, rules:[{ id:"R-ATO-02", priority:10, enabled:true, text:"If the customer's SIM was swapped 60 minutes ago or less, and it's a transfer to a payee they have never paid before, and on top of both of those either the amount is 50000 Taka or more or the account has already sent 1 or more outgoing payments (transfers, MFS cash-outs, card payments or bill payments) in the 10 minutes before this one, then decline it as an account takeover, freeze the account, and don't check any further rules." }] } } },
+        2: { session_id:sid, seq:2, type:"LOGIN", ts:"2026-12-10T22:40:00+06:00", received_at:"2026-12-10T22:40:02+06:00", customer:CUSTOMER, device_id:"D-ff02", geo:"Dhaka", success:false },
+        3: { session_id:sid, seq:3, type:"LOGIN", ts:"2026-12-10T23:03:00+06:00", received_at:"2026-12-10T23:06:10+06:00", customer:CUSTOMER, device_id:"D-ff02", geo:"Dhaka", success:false },
+        4: { session_id:sid, seq:4, type:"SIM_SWAP", ts:"2026-12-10T23:05:00+06:00", received_at:"2026-12-10T23:05:04+06:00", customer:CUSTOMER },
+        5: { session_id:sid, seq:5, type:"RULES_UPDATE", ts:"2026-12-10T23:10:00+06:00", received_at:"2026-12-10T23:10:00+06:00", rules:{ version:"R-2", default:{ decision:"APPROVE", reason:"NONE" }, rules:[{ id:"R-ATO-02", priority:10, enabled:true, text:"Decline it as an account takeover and freeze the account when three things come together: the customer's latest SIM swap was 60 minutes ago or less, it's a transfer to a payee this customer has never paid before, and either the amount is at least 50000 Taka or this account already made at least 1 outgoing payment (a transfer, MFS cash-out, card payment or bill payment) in the 10 minutes before this one. Once that matches, don't check any further rules." }, { id:"R-ATO-03", priority:20, enabled:true, text:"If the customer has failed to log in 2 or more times in the 45 minutes before this event, and their SIM was swapped 60 minutes ago or less, hold it for the analysts as an account takeover, and keep checking the rest." }] } },
+        6: { session_id:sid, seq:6, type:"TRANSFER", ts:"2026-12-10T23:20:00+06:00", received_at:"2026-12-10T23:20:03+06:00", customer:CUSTOMER, account_id:"A-113", rail:"NPSB", device_id:"D-ff02", geo:"Dhaka", counterparty:{ account_id:"X-771", bank:"Eastern Bank", name:"Rakib Traders", first_seen:null }, amount:15000, memo:"invest bonus" },
+        7: { session_id:sid, seq:7, type:"SESSION_END", ts:"2026-12-10T23:30:00+06:00", received_at:"2026-12-10T23:30:00+06:00" }
+      };
+    }
+
+    async function checkHealth() {
+      const el = document.getElementById("healthBadge");
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        if (res.status === 200 && data.status === "ok") {
+          el.className = "badge ok";
+          el.textContent = "LIVE · /health 200 OK";
+        } else {
+          el.className = "badge dec";
+          el.textContent = "UNHEALTHY (" + res.status + ")";
+        }
+      } catch {
+        el.className = "badge dec";
+        el.textContent = "OFFLINE";
+      }
+    }
+
+    async function postEvent(ev) {
+      const res = await fetch("/decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(ev)
+      });
+      return { status: res.status, body: await res.json() };
+    }
+
+    function badgeClass(dec) {
+      if (dec === "APPROVE") return "ok";
+      if (dec === "HOLD") return "hold";
+      if (dec === "DECLINE") return "dec";
+      return "ack";
+    }
+
+    function addRow(seq, label, res) {
+      const tr = document.createElement("tr");
+      const dec = res.body.decision || res.body.error || "ERR";
+      const info = res.body.facts
+        ? `balance_after: <b>${res.body.balance_after}</b> · rules: <code>${JSON.stringify(res.body.matched_rules)}</code><br/>facts: <code>${JSON.stringify(res.body.facts)}</code>`
+        : `<code>${JSON.stringify(res.body)}</code>`;
+      tr.innerHTML = `<td>${seq}</td><td>${label}</td><td>${res.status}</td><td><span class="badge ${badgeClass(dec)}">${dec}</span></td><td>${info}</td>`;
+      document.getElementById("logBody").appendChild(tr);
+    }
+
+    async function runNight0() {
+      const btn = document.getElementById("runBtn");
+      btn.disabled = true;
+      const body = document.getElementById("logBody");
+      body.innerHTML = "";
+      const sid = document.getElementById("freshSession").checked ? "DEMO-" + Date.now() : "S-014";
+      const ev = buildNight0Events(sid);
+
+      try {
+        addRow(1, `SESSION_START (${sid})`, await postEvent(ev[1]));
+        addRow(2, "LOGIN (failed)", await postEvent(ev[2]));
+
+        // Out-of-order wave: send seq 4 before seq 3
+        const p4 = postEvent(ev[4]);
+        await new Promise((r) => setTimeout(r, 60));
+        const p3 = postEvent(ev[3]);
+        const [r4, r3] = await Promise.all([p4, p3]);
+        addRow(4, "SIM_SWAP [sent 1st in OOO]", r4);
+        addRow(3, "LOGIN [sent 2nd in OOO]", r3);
+
+        addRow(5, "RULES_UPDATE (R-2)", await postEvent(ev[5]));
+        addRow(6, "TRANSFER (15,000 Taka)", await postEvent(ev[6]));
+        addRow(7, "SESSION_END", await postEvent(ev[7]));
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function sendCustom() {
+      const statusEl = document.getElementById("customStatus");
+      const outEl = document.getElementById("customOut");
+      try {
+        const res = await fetch("/decide", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: document.getElementById("customJson").value
+        });
+        const text = await res.text();
+        statusEl.textContent = "HTTP " + res.status;
+        try { outEl.textContent = JSON.stringify(JSON.parse(text), null, 2); }
+        catch { outEl.textContent = text; }
+      } catch (e) {
+        statusEl.textContent = "Network error";
+        outEl.textContent = String(e);
+      }
+    }
+
+    checkHealth();
+  </script>
+</body>
+</html>

@@ -1,16 +1,15 @@
-/**
- * Zero-dependency Node.js HTTP server exposing GET /health and POST /decide.
- */
-
+import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadEnv } from "./env.js";
 import { NightWatchService } from "./session.js";
 
 loadEnv();
 
-const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB safety cap
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const INDEX_HTML_PATH = path.resolve(__dirname, "..", "public", "index.html");
+const MAX_BODY_BYTES = 5 * 1024 * 1024;
 
 function readRequestBody(req) {
   return new Promise((resolve, reject) => {
@@ -44,6 +43,18 @@ export function createServer(service = new NightWatchService()) {
     try {
       const urlPath = (req.url || "/").split("?")[0];
 
+      if (req.method === "GET" && urlPath === "/") {
+        if (fs.existsSync(INDEX_HTML_PATH)) {
+          const html = fs.readFileSync(INDEX_HTML_PATH, "utf-8");
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Length": Buffer.byteLength(html),
+          });
+          res.end(html);
+          return;
+        }
+      }
+
       if (req.method === "GET" && urlPath === "/health") {
         sendJson(res, 200, { status: "ok" });
         return;
@@ -65,14 +76,12 @@ export function createServer(service = new NightWatchService()) {
     }
   });
 
-  // Keep-alive settings for concurrent grader bursts
   server.keepAliveTimeout = 65000;
   server.headersTimeout = 66000;
 
   return { server, service };
 }
 
-// Start server when executed directly
 const isMain =
   Boolean(process.argv[1]) &&
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
@@ -88,9 +97,7 @@ if (isMain || process.env.START_SERVER === "1") {
     if (provider) {
       console.log(`[Night Watch] LLM Compiler: ${provider.provider} (${provider.model})`);
     } else {
-      console.log(
-        "[Night Watch] WARNING: No LLM API key set! Running in offline fallback parser mode (set GROQ_API_KEY or GEMINI_API_KEY before deployment)."
-      );
+      console.log("[Night Watch] WARNING: No LLM API key set!");
     }
   });
 }
