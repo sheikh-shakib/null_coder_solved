@@ -439,7 +439,7 @@ function parseSingleClauseFallback(clause) {
 function parseCompoundFallback(text) {
   const s = text.trim().replace(/\.$/, "");
 
-  const mEither = /(?:,\s*and\s+(?:on top of both of those\s+)?)either\s+(.+?)\s+or\s+(.+)$/i.exec(s);
+  const mEither = /(?:,\s*and\s+(?:on top of both of those\s+)?)either\s+(.+?)\s+or\s+(?!more\b|less\b)(.+)$/i.exec(s);
   if (mEither) {
     const prefix = s.slice(0, mEither.index).trim().replace(/,$/, "");
     const left = parseSingleClauseFallback(mEither[1]);

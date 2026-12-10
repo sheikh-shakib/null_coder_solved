@@ -29,9 +29,17 @@ function readRequestBody(req) {
   });
 }
 
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Max-Age": "86400",
+};
+
 function sendJson(res, statusCode, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(statusCode, {
+    ...CORS_HEADERS,
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(body),
   });
@@ -42,6 +50,13 @@ export function createServer(service = new NightWatchService()) {
   const server = http.createServer(async (req, res) => {
     try {
       const urlPath = (req.url || "/").split("?")[0];
+
+      // CORS preflight (lets the dashboard call the API from Live Server / file://)
+      if (req.method === "OPTIONS") {
+        res.writeHead(204, CORS_HEADERS);
+        res.end();
+        return;
+      }
 
       if (req.method === "GET" && urlPath === "/") {
         if (fs.existsSync(INDEX_HTML_PATH)) {
