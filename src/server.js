@@ -1,0 +1,96 @@
+/**
+ * Zero-dependency Node.js HTTP server exposing GET /health and POST /decide.
+ */
+
+import http from "node:http";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { loadEnv } from "./env.js";
+import { NightWatchService } from "./session.js";
+
+loadEnv();
+
+const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB safety cap
+
+function readRequestBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new Error("BODY_TOO_LARGE"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf-8")));
+    req.on("error", reject);
+  });
+}
+
+function sendJson(res, statusCode, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+export function createServer(service = new NightWatchService()) {
+  const server = http.createServer(async (req, res) => {
+    try {
+      const urlPath = (req.url || "/").split("?")[0];
+
+      if (req.method === "GET" && urlPath === "/health") {
+        sendJson(res, 200, { status: "ok" });
+        return;
+      }
+
+      if (req.method === "POST" && urlPath === "/decide") {
+        const raw = await readRequestBody(req);
+        const { status, body } = await service.handleRawText(raw);
+        sendJson(res, status, body);
+        return;
+      }
+
+      sendJson(res, 404, { error: "NOT_FOUND" });
+    } catch (err) {
+      console.error("Unhandled HTTP error:", err);
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: "INTERNAL_ERROR" });
+      }
+    }
+  });
+
+  // Keep-alive settings for concurrent grader bursts
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+
+  return { server, service };
+}
+
+// Start server when executed directly
+const isMain =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isMain || process.env.START_SERVER === "1") {
+  const port = Number(process.env.PORT || 3000);
+  const host = process.env.HOST || "0.0.0.0";
+  const { server, service } = createServer();
+  const provider = service.compiler.detectProvider();
+
+  server.listen(port, host, () => {
+    console.log(`[Night Watch] Listening on http://${host}:${port}`);
+    if (provider) {
+      console.log(`[Night Watch] LLM Compiler: ${provider.provider} (${provider.model})`);
+    } else {
+      console.log(
+        "[Night Watch] WARNING: No LLM API key set! Running in offline fallback parser mode (set GROQ_API_KEY or GEMINI_API_KEY before deployment)."
+      );
+    }
+  });
+}
